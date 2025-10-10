@@ -16,6 +16,85 @@ const authError = document.getElementById('authError');
 const userEmail = document.getElementById('userEmail');
 const signOutBtn = document.getElementById('signOutBtn');
 
+function updateBrowserHistory(tabName, action = 'push') {
+    const state = { 
+        tab: tabName,
+        timestamp: Date.now()
+    };
+    
+    if (action === 'push') {
+        history.pushState(state, '', `#${tabName}`);
+    } else if (action === 'replace') {
+        history.replaceState(state, '', `#${tabName}`);
+    }
+}
+
+// Handle browser back/forward button clicks
+window.addEventListener('popstate', (event) => {
+    if (event.state && event.state.tab) {
+        // Switch to the tab from history without adding new history
+        switchToTabWithoutHistory(event.state.tab);
+    } else {
+        // If no state, check URL hash
+        const hash = window.location.hash.replace('#', '');
+        if (hash) {
+            switchToTabWithoutHistory(hash);
+        }
+    }
+});
+
+// Switch to tab without adding to history (for back/forward navigation)
+function switchToTabWithoutHistory(tabName) {
+    // Update active tab button
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    const targetTab = document.querySelector(`.tab[data-tab="${tabName}"]`);
+    if (targetTab) {
+        targetTab.classList.add('active');
+    }
+    
+    // Update active tab content
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    const targetContent = document.getElementById(`${tabName}-tab`);
+    if (targetContent) {
+        targetContent.classList.add('active');
+    }
+}
+
+// Initialize on page load - check if there's a hash in URL
+window.addEventListener('load', () => {
+    const hash = window.location.hash.replace('#', '');
+    if (hash && ['reagents', 'equipment', 'consumables', 'glasswares'].includes(hash)) {
+        switchToTabWithoutHistory(hash);
+    } else {
+        // Set initial state for reagents tab
+        updateBrowserHistory('reagents', 'replace');
+    }
+});
+
+let inactivityTimeout;
+const INACTIVITY_TIME = 10 * 60 * 1000; // 10 minutes in milliseconds
+
+function resetInactivityTimer() {
+    clearTimeout(inactivityTimeout);
+
+    if (isAuthenticated && currentUser) {
+        inactivityTimeout = setTimeout(() => {
+            showMessage('Session expired due to inactivity. Please sign in again.', 'error');
+            auth.signOut();
+        }, INACTIVITY_TIME);
+    }
+}
+
+function setupActivityListeners() {
+    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
+
+    events.forEach(event => {
+        document.addEventListener(event, resetInactivityTimer, true);
+    });
+
+    resetInactivityTimer();
+}
+
 // Utility Functions
 function showMessage(message, type = 'success') {
     const alertClass = type === 'error' ? 'alert-error' : 'alert-success';
@@ -24,7 +103,6 @@ function showMessage(message, type = 'success') {
         messageContainer.innerHTML = '';
     }, 5000);
 }
-
 function getStatusBadgeClass(status) {
     if (!status) return '';
     const lowercaseStatus = status.toLowerCase();
@@ -44,12 +122,18 @@ function renderStatusBadge(status) {
 // Tab functionality
 tabs.forEach(tab => {
     tab.addEventListener('click', () => {
+        const tabName = tab.dataset.tab;
+        
+        // Update UI
         tabs.forEach(t => t.classList.remove('active'));
         tabContents.forEach(c => c.classList.remove('active'));
 
         tab.classList.add('active');
-        const tabId = tab.dataset.tab + '-tab';
+        const tabId = tabName + '-tab';
         document.getElementById(tabId).classList.add('active');
+        
+        // Add to browser history
+        updateBrowserHistory(tabName);
     });
 });
 
@@ -238,6 +322,7 @@ signupForm.addEventListener('submit', async (e) => {
 // Initialize the application
 function init() {
     // Check authentication state
+    // Find this function in your init() function:
     auth.onAuthStateChanged(async (user) => {
         if (user) {
             try {
@@ -249,10 +334,12 @@ function init() {
                         currentUser = user;
                         isAuthenticated = true;
 
-                        // Update UI for admin status
                         await updateUIForAdmin(user);
 
                         showMainApp();
+
+                        // ADD THIS LINE HERE:
+                        setupActivityListeners(); // Start inactivity timer
 
                         inventoryTypes.forEach(type => {
                             loadInventoryData(type);
@@ -275,6 +362,7 @@ function init() {
             currentUser = null;
             isAuthenticated = false;
             isAdmin = false;
+            clearTimeout(inactivityTimeout); // ADD THIS LINE - Clear timer on logout
             showAuthModal();
         }
     });
@@ -586,57 +674,195 @@ document.getElementById('downloadTemplateBtn').addEventListener('click', async (
         showMessage('Generating Excel template...', 'success');
 
         const workbook = new ExcelJS.Workbook();
-        const worksheet = workbook.addWorksheet('Sheet1');
+        const worksheet = workbook.addWorksheet('Lab Inventory Template');
 
-        // Add headers and sample data for each section
         let currentRow = 1;
 
-        // REAGENT INVENTORY Section
-        worksheet.getCell(`B${currentRow}`).value = 'REAGENT INVENTORY';
-        worksheet.getCell(`B${currentRow}`).font = { bold: true, size: 14 };
-        currentRow += 1;
+        // Add main header
+        worksheet.getCell(`A${currentRow}`).value = 'LABORATORY INVENTORY TEMPLATE';
+        worksheet.getCell(`A${currentRow}`).font = { bold: true, size: 16 };
+        worksheet.mergeCells(`A${currentRow}:J${currentRow}`);
+        worksheet.getCell(`A${currentRow}`).alignment = { horizontal: 'center' };
+        currentRow += 2;
 
-        const reagentHeaders = ['S/N', '', 'Reagent', 'Size', 'Opening Stock', 'Quantity Used (Lab)', 'LOAD OUT (LOCATION)', 'CLOSING BALANCE', 'Status', 'Remarks'];
-        reagentHeaders.forEach((header, index) => {
-            worksheet.getCell(currentRow, index + 1).value = header;
-            worksheet.getCell(currentRow, index + 1).font = { bold: true };
-        });
-        currentRow += 1;
+        // ============ REAGENT INVENTORY SECTION ============
+        worksheet.getCell(`A${currentRow}`).value = 'REAGENT INVENTORY';
+        worksheet.getCell(`A${currentRow}`).font = { bold: true, size: 14 };
+        worksheet.getCell(`A${currentRow}`).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFD9E2F3' }
+        };
+        worksheet.mergeCells(`A${currentRow}:J${currentRow}`);
+        currentRow++;
+
+        // Reagent headers
+        const reagentHeaders = ['S/N', '', 'Reagent', 'Size', 'Opening Stock', 'Quantity Used (Lab)',
+            'LOAD OUT (LOCATION)', 'CLOSING BALANCE', 'Status', 'Remarks'];
+        worksheet.getRow(currentRow).values = reagentHeaders;
+        worksheet.getRow(currentRow).font = { bold: true };
+        worksheet.getRow(currentRow).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE0E0E0' }
+        };
+        currentRow++;
 
         // Sample reagent data
-        const sampleReagentData = [
+        const sampleReagents = [
             [1, '', 'Hydrochloric Acid', '1L', 10, 2, 'Lab A', 8, 'OK', 'Good condition'],
             [2, '', 'Sodium Hydroxide', '500ml', 5, 1, 'Lab B', 4, 'Low Stock', 'Need reorder']
         ];
+        sampleReagents.forEach(row => {
+            worksheet.getRow(currentRow).values = row;
+            currentRow++;
+        });
+        currentRow += 2;
 
-        sampleReagentData.forEach(row => {
-            row.forEach((cell, index) => {
-                worksheet.getCell(currentRow, index + 1).value = cell;
-            });
-            currentRow += 1;
+        // ============ EQUIPMENT INVENTORY SECTION ============
+        worksheet.getCell(`A${currentRow}`).value = 'EQUIPMENT INVENTORY';
+        worksheet.getCell(`A${currentRow}`).font = { bold: true, size: 14 };
+        worksheet.getCell(`A${currentRow}`).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFF4B084' }
+        };
+        worksheet.mergeCells(`A${currentRow}:K${currentRow}`);
+        currentRow++;
+
+        // Equipment headers
+        const equipmentHeaders = ['S/N', '', 'Description', 'Opening Stock', 'Quantity in Store',
+            'Lab Stock', 'LOAD OUT (LOCATION)', 'Closing Balance',
+            'Calibration Status', 'Equipment Status', 'Remarks'];
+        worksheet.getRow(currentRow).values = equipmentHeaders;
+        worksheet.getRow(currentRow).font = { bold: true };
+        worksheet.getRow(currentRow).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE0E0E0' }
+        };
+        currentRow++;
+
+        // Sample equipment data
+        const sampleEquipment = [
+            [1, '', 'pH Meter', 5, 3, 2, 'Lab A', 5, 'UP TO DATE', 'OK', 'Working condition'],
+            [2, '', 'Thermometer', 10, 5, 5, 'Lab B', 10, 'Due Soon', 'OK', 'Calibration needed']
+        ];
+        sampleEquipment.forEach(row => {
+            worksheet.getRow(currentRow).values = row;
+            currentRow++;
+        });
+        currentRow += 2;
+
+        // ============ CONSUMABLES SECTION ============
+        worksheet.getCell(`A${currentRow}`).value = 'CONSUMABLES';
+        worksheet.getCell(`A${currentRow}`).font = { bold: true, size: 14 };
+        worksheet.getCell(`A${currentRow}`).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFC5E0B4' }
+        };
+        worksheet.mergeCells(`A${currentRow}:J${currentRow}`);
+        currentRow++;
+
+        // Consumables headers
+        const consumableHeaders = ['S/N', '', 'Description', 'Opening Stock', 'Quantity in Store',
+            'Lab Stock', 'LOAD OUT (LOCATION)', 'CLOSING BALANCE',
+            'Equipment Status', 'Remarks'];
+        worksheet.getRow(currentRow).values = consumableHeaders;
+        worksheet.getRow(currentRow).font = { bold: true };
+        worksheet.getRow(currentRow).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE0E0E0' }
+        };
+        currentRow++;
+
+        // Sample consumable data
+        const sampleConsumables = [
+            [1, '', 'Pipette Tips 10ml', 100, 50, 50, 'Storage A', 100, 'OK', 'In stock'],
+            [2, '', 'Filter Paper', 200, 100, 100, 'Lab B', 200, 'Low Stock', 'Reorder soon']
+        ];
+        sampleConsumables.forEach(row => {
+            worksheet.getRow(currentRow).values = row;
+            currentRow++;
+        });
+        currentRow += 2;
+
+        // ============ GLASSWARES SECTION ============
+        worksheet.getCell(`A${currentRow}`).value = 'GLASSWARES';
+        worksheet.getCell(`A${currentRow}`).font = { bold: true, size: 14 };
+        worksheet.getCell(`A${currentRow}`).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFB4C7E7' }
+        };
+        worksheet.mergeCells(`A${currentRow}:J${currentRow}`);
+        currentRow++;
+
+        // Glassware headers
+        const glasswareHeaders = ['S/N', '', 'Description', 'Opening Stock', 'Quantity in Store',
+            'Lab Stock', 'LOAD OUT (LOCATION)', 'CLOSING BALANCE',
+            'Equipment Status', 'Remarks'];
+        worksheet.getRow(currentRow).values = glasswareHeaders;
+        worksheet.getRow(currentRow).font = { bold: true };
+        worksheet.getRow(currentRow).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE0E0E0' }
+        };
+        currentRow++;
+
+        // Sample glassware data
+        const sampleGlassware = [
+            [1, '', 'Beaker 250ml', 20, 10, 10, 'Lab A', 20, 'OK', 'Good condition'],
+            [2, '', 'Volumetric Flask 1L', 15, 8, 7, 'Lab B', 15, 'Damaged', '2 broken pieces']
+        ];
+        sampleGlassware.forEach(row => {
+            worksheet.getRow(currentRow).values = row;
+            currentRow++;
         });
 
-        // Add remaining sections following similar pattern...
+        // Set column widths
+        worksheet.columns = [
+            { width: 8 },   // S/N
+            { width: 5 },   // Empty column
+            { width: 30 },  // Description/Name
+            { width: 15 },  // Size/Opening Stock
+            { width: 18 },  // Opening Stock/Quantity
+            { width: 20 },  // Quantity Used/Lab Stock
+            { width: 20 },  // Location
+            { width: 18 },  // Closing Balance
+            { width: 20 },  // Status
+            { width: 18 },  // Status 2
+            { width: 25 }   // Remarks
+        ];
 
-        // Auto-fit columns
-        worksheet.columns.forEach(column => {
-            let maxWidth = 0;
-            column.eachCell({ includeEmpty: true }, cell => {
-                const cellValue = cell.value ? cell.value.toString() : '';
-                maxWidth = Math.max(maxWidth, cellValue.length);
-            });
-            column.width = Math.min(maxWidth + 2, 50);
+        // Add borders to all cells with content
+        worksheet.eachRow((row, rowNumber) => {
+            if (rowNumber > 1) {
+                row.eachCell((cell) => {
+                    cell.border = {
+                        top: { style: 'thin' },
+                        left: { style: 'thin' },
+                        bottom: { style: 'thin' },
+                        right: { style: 'thin' }
+                    };
+                });
+            }
         });
 
-        // Generate and download the file
+        // Generate and download
         const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const blob = new Blob([buffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
         saveAs(blob, 'Lab_Inventory_Template.xlsx');
 
-        showMessage('Excel template downloaded successfully!', 'success');
+        showMessage('Lab inventory template downloaded successfully!', 'success');
     } catch (error) {
         console.error('Error generating template:', error);
-        showMessage('Error generating Excel template', 'error');
+        showMessage('Error generating template', 'error');
     }
 });
 
